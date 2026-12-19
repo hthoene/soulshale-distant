@@ -50,6 +50,9 @@ Players without the mod cost nothing.
 - **Sync.** Terrain a player's mod keeps from earlier visits is sent again only when it changed.
 - **Off the tick.** Built on the plugin's own threads, bounded per player and in total, with a
   bandwidth limit per player. Sleep-safe: without players nothing runs.
+- **Faster on a quiet server.** While the server has room, distant terrain is built and
+  generated faster (`adaptive`); under load it is back at its limits at once, and the chunks
+  players need always come first.
 
 ## Installation
 
@@ -95,7 +98,7 @@ for more.
 | `radius` | `256` | How far players get distant terrain, in chunks (16 to 4096). |
 | `requests-per-player` | `20` | Sections a player may have waiting at once (1 to 100). |
 | `bandwidth` | `500` | Kilobytes per second to each player; `0` = no limit. |
-| `threads` | `2` | Threads that build distant terrain (1 to 16). |
+| `threads` | `2` | Threads that build distant terrain (1 to 16); with `adaptive` while the server is busy. |
 | `queue` | `256` | Sections waiting to be built, over all players (16 to 4096). |
 | `underground` | `false` | Send whole columns, caves included (about three times the bytes). |
 | `updates` | `true` | Push changed terrain to players near it. |
@@ -104,9 +107,12 @@ for more.
 | `sync` | `true` | The mod may ask whether terrain it keeps from earlier visits changed. |
 | `sync-requests-per-player` | `4` | Such questions a player may have waiting at once (1 to 100). |
 | `generate` | `true` | Generate the chunks a requested section misses. |
-| `generate-chunks-per-second` | `32` | Chunks generated per second, over all players (1 to 1000); about what one player flying with elytra makes the server generate. |
+| `generate-chunks-per-second` | `32` | Chunks generated per second, over all players (1 to 1000); with `adaptive` while the server is busy. About what one player flying with elytra makes the server generate. |
 | `generate-sections-per-player` | `4` | Sections a player may have waiting for generation (1 to 100). |
 | `generate-sections` | `16` | Sections waiting for generation, over all players (1 to 1024). |
+| `adaptive` | `true` | Use more of the server while it has room (ticks under 30 % of their time, the world keeps up with the chunks asked for): up to `max-threads` and `max-generate-chunks-per-second`; back at the limits above as soon as the ticks take more than 40 % or one is late. |
+| `max-threads` | `4` | Threads that build distant terrain while the server has room (1 to 16). |
+| `max-generate-chunks-per-second` | `320` | Chunks generated per second while the server has room (1 to 1000); what one player's mod asks for at most. |
 | `debug` | `false` | Log every message to and from the mod, to find out why a player gets no terrain. |
 
 Costs, timings and details:

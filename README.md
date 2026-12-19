@@ -1,8 +1,6 @@
 # soulshale-distant
 
-Distant terrain for players using the Distant Horizons mod. Each package is built from
-the [plugin sources](https://github.com/hthoene/soulshale/tree/dev/plugins/soulshale-distant)
-at the matching server commit.
+Distant terrain for players with the Distant Horizons mod, as a Soulshale plugin.
 
 Download `soulshale-<version>-mc<mc>-distant.soul` from the
 [plugin release](https://github.com/hthoene/soulshale-distant/releases) matching your server

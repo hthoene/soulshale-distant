@@ -7,7 +7,8 @@ radius = 256
 requests-per-player = 20
 # Kilobytes per second of distant terrain to each player (0 = no limit).
 bandwidth = 500
-# Threads that build distant terrain (1 to 16), beside the server's own threads.
+# Threads that build distant terrain (1 to 16), beside the server's own threads; with
+# `adaptive` while the server is busy.
 threads = 2
 # Sections waiting to be built, over all players (16 to 4096); more are refused until there is
 # room (the clients ask again).
@@ -29,13 +30,26 @@ sync-requests-per-player = 4
 # Generate the chunks a requested section misses, in the background after the chunks players
 # need; they are saved like any other, so the world's files grow.
 generate = true
-# Chunks generated for distant terrain per second, over all players (1 to 1000). 32 is about
-# what one player flying with elytra makes the server generate.
+# Chunks generated for distant terrain per second, over all players (1 to 1000); with
+# `adaptive` while the server is busy. 32 is about what one player flying with elytra makes the
+# server generate.
 generate-chunks-per-second = 32
 # Sections (16 chunks) a player may have waiting for generation at once (1 to 100); more are
-# refused until there is room (the client asks again).
+# refused until there is room (the client asks again, after a second).
 generate-sections-per-player = 4
 # Sections waiting for generation, over all players (1 to 1024).
 generate-sections = 16
+# Use more of the server while it has room: while its ticks take less than 30 % of their time
+# and the world keeps up with the chunks asked for, distant terrain is built with up to
+# `max-threads` threads and generated at up to `max-generate-chunks-per-second` (the sections
+# waiting for generation grow alike); as soon as the ticks take more than 40 % or one is late,
+# it is back at the limits above. The chunks players need always come first. Off, the limits
+# above always apply.
+adaptive = true
+# Threads that build distant terrain while the server has room (1 to 16).
+max-threads = 4
+# Chunks generated for distant terrain per second while the server has room, over all players
+# (1 to 1000). 320 is what one player's mod asks for at most (20 sections a second).
+max-generate-chunks-per-second = 320
 # Log every message to and from the clients' mod, to find out why a client gets no terrain.
 debug = false

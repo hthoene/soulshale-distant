@@ -21,6 +21,7 @@ use soulshale_plugin::ChunkCapture;
 use soulshale_plugin::prelude::*;
 
 use crate::chunk::{Chunk, Skip};
+use crate::load::{Load, Sample};
 use crate::lod::{Height, Lod};
 use crate::wire::{self, CHANNEL, Incoming, Refused, Section, SessionConfig, exception};
 
@@ -45,6 +46,12 @@ const BANDWIDTH_WAIT: Duration = Duration::from_millis(50);
 const MIN_SPLIT: usize = 1024;
 /// The bytes a player may get at once after a pause, in seconds of its bandwidth.
 const BURST_SECONDS: f64 = 0.25;
+/// The most sections waiting for generation per player and over all players (the bounds of
+/// `generate-sections-per-player` and `generate-sections`), also with room to spare.
+const MAX_GENERATING_PER_PLAYER: usize = 100;
+const MAX_GENERATING: usize = 1024;
+/// How long a worker waits while the chunk pipeline has a second's chunks of generation open.
+const PIPELINE_WAIT: Duration = Duration::from_millis(50);
 
 /// The plugin's limits, from `config.toml`.
 #[derive(Clone, Debug)]
@@ -63,6 +70,31 @@ pub struct Settings {
     pub generation: Option<Generation>,
     /// Blocks scanned below the ground ([`Lod::below_ground`]); `None` scans whole columns.
     pub depth: Option<u16>,
+    /// The limits while the server has room (`adaptive`); `None` keeps the ones above.
+    pub adaptive: Option<Adaptive>,
+}
+
+/// The limits distant terrain grows to while the server has room ([`crate::load`]); the ones of
+/// [`Settings`] apply under load.
+#[derive(Clone, Copy, Debug)]
+pub struct Adaptive {
+    /// Sections built at once.
+    pub threads: usize,
+    /// Chunks requested for generation per second; the sections waiting for generation grow
+    /// in proportion.
+    pub rate: u32,
+}
+
+/// The limits in force now ([`Service::limits`]).
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// Sections built at once.
+    builders: usize,
+    /// Chunks requested for generation per second.
+    rate: u32,
+    /// Sections waiting for generation per player and over all players.
+    per_player: usize,
+    queue: usize,
 }
 
 /// The limits of generating the chunks requested sections miss.
@@ -249,6 +281,12 @@ struct State {
     /// Chunks that may be requested for generation now; refilled at the rate.
     chunk_allowance: f64,
     chunk_refilled: Instant,
+    /// Chunks requested for generation and not done yet.
+    ordered: usize,
+    /// Sections being built (jobs and updates).
+    building: usize,
+    /// How much of the server it uses now.
+    load: Load,
 }
 
 /// What a worker does next.
@@ -331,13 +369,66 @@ impl Service {
                 next_generating: 0,
                 chunk_allowance: 0.0,
                 chunk_refilled: Instant::now(),
+                ordered: 0,
+                building: 0,
+                load: Load::new(Instant::now()),
             }),
             wake: Condvar::new(),
         }
     }
 
+    /// Worker threads: as many as may build at once with room to spare.
     pub fn threads(&self) -> usize {
-        self.settings.threads
+        let threads = self.settings.threads;
+        self.settings
+            .adaptive
+            .map_or(threads, |a| a.threads.max(threads))
+    }
+
+    /// The limits in force now: those under load, raised up to the `max-` ones while the
+    /// server has room.
+    fn limits(&self, load: &Load) -> Limits {
+        let max = self.settings.adaptive;
+        let threads = self.settings.threads;
+        let builders = max.map_or(threads, |m| load.scale(threads, m.threads));
+        let Some(generation) = self.settings.generation else {
+            return Limits {
+                builders,
+                rate: 0,
+                per_player: 0,
+                queue: 0,
+            };
+        };
+        let usize_of = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
+        let base = usize_of(generation.rate.max(1));
+        let rate = max.map_or(base, |m| load.scale(base, usize_of(m.rate)));
+        // Sections waiting for generation grow with the rate, so a faster rate finds enough.
+        let grow = |n: usize, cap: usize| n.saturating_mul(rate).div_ceil(base).min(cap.max(n));
+        Limits {
+            builders,
+            rate: u32::try_from(rate).unwrap_or(u32::MAX),
+            per_player: grow(generation.per_player, MAX_GENERATING_PER_PLAYER),
+            queue: grow(generation.queue, MAX_GENERATING),
+        }
+    }
+
+    /// Looks at the server's load while there is work ([`crate::load`]).
+    fn adapt(&self, state: &mut State, now: Instant) {
+        if self.settings.adaptive.is_none()
+            || !state.load.due(now)
+            || (state.jobs.is_empty() && state.generating.is_empty())
+        {
+            return;
+        }
+        let rate = usize::try_from(self.limits(&state.load).rate).unwrap_or(usize::MAX);
+        let saturated =
+            state.ordered >= rate && state.generating.iter().any(|g| !g.chunks.is_empty());
+        let sample = soulshale_plugin::server::stats().ok().map(|s| Sample {
+            tick: s.tick,
+            mspt: s.mspt,
+            tick_rate: s.tick_rate,
+        });
+        state.load.update(now, sample, saturated);
     }
 
     /// With `debug` on: what happened with a player's mod.
@@ -573,15 +664,27 @@ impl Service {
                     // Another worker may send its next messages.
                     self.wake.notify_one();
                 }
-                Work::Job(job) => self.answer(job),
+                Work::Job(job) => {
+                    self.answer(job);
+                    self.built();
+                }
                 Work::Update(places) => {
                     for (place, chunks) in places {
                         self.update(place, chunks);
                     }
+                    self.built();
                 }
                 Work::Generate(orders) => self.generate(orders),
             }
         }
+    }
+
+    /// A worker built what it took: another one may build.
+    fn built(&self) {
+        let mut state = self.state();
+        state.building = state.building.saturating_sub(1);
+        drop(state);
+        self.wake.notify_one();
     }
 
     /// Waits for the next work; `None` once stopped.
@@ -592,6 +695,8 @@ impl Service {
                 return None;
             }
             let now = Instant::now();
+            self.adapt(&mut state, now);
+            let limits = self.limits(&state.load);
             // Waiting terrain first: players wait for it.
             let due = state.players.iter_mut().find_map(|(&player, peer)| {
                 let messages = peer.due(now);
@@ -600,18 +705,21 @@ impl Service {
             if let Some((player, messages)) = due {
                 return Some(Work::Send(player, messages));
             }
+            let may_build = state.building < limits.builders;
             let State { jobs, players, .. } = &mut *state;
             let ready = jobs
                 .iter()
-                .position(|j| players.get(&j.player).is_none_or(Peer::wants_more));
+                .position(|j| players.get(&j.player).is_none_or(Peer::wants_more))
+                .filter(|_| may_build);
             if let Some(job) = ready.and_then(|i| state.jobs.remove(i)) {
+                state.building += 1;
                 return Some(Work::Job(job));
             }
-            let (orders, generation_wait) = self.chunk_orders(&mut state, now);
+            let (orders, generation_wait) = self.chunk_orders(&mut state, now, limits.rate);
             if !orders.is_empty() {
                 return Some(Work::Generate(orders));
             }
-            if !state.touched.is_empty() && now >= state.next_update {
+            if may_build && !state.touched.is_empty() && now >= state.next_update {
                 state.next_update = now + self.settings.update_interval;
                 let places: Vec<(Place, u16)> = state
                     .touched
@@ -622,6 +730,7 @@ impl Service {
                 for (place, _) in &places {
                     state.touched.remove(place);
                 }
+                state.building += 1;
                 return Some(Work::Update(places));
             }
             let waiting = state.players.values().any(|p| !p.outbox.is_empty());
@@ -649,15 +758,28 @@ impl Service {
     }
 
     /// The chunks of waiting sections that may be requested for generation now (in the order
-    /// the sections came), and when to look again while some wait for the rate.
-    fn chunk_orders(&self, state: &mut State, now: Instant) -> (Vec<ChunkOrder>, Option<Duration>) {
-        let Some(generation) = self.settings.generation else {
-            return (Vec::new(), None);
-        };
-        if state.generating.iter().all(|g| g.chunks.is_empty()) {
+    /// the sections came) at `rate` chunks per second, and when to look again while some wait
+    /// for the rate. With `adaptive`, at most a second's chunks are open at once: while the
+    /// chunk pipeline serves the chunks players need first, fewer of these are requested.
+    fn chunk_orders(
+        &self,
+        state: &mut State,
+        now: Instant,
+        rate: u32,
+    ) -> (Vec<ChunkOrder>, Option<Duration>) {
+        if self.settings.generation.is_none()
+            || state.generating.iter().all(|g| g.chunks.is_empty())
+        {
             return (Vec::new(), None);
         }
-        let rate = f64::from(generation.rate.max(1));
+        let open = match self.settings.adaptive {
+            Some(_) => usize::try_from(rate).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        };
+        if state.ordered >= open {
+            return (Vec::new(), Some(PIPELINE_WAIT));
+        }
+        let rate = f64::from(rate.max(1));
         let elapsed = now
             .saturating_duration_since(state.chunk_refilled)
             .as_secs_f64();
@@ -666,15 +788,21 @@ impl Service {
         let mut orders = Vec::new();
         for waiting in &mut state.generating {
             while state.chunk_allowance >= 1.0
+                && state.ordered < open
                 && let Some((x, z)) = waiting.chunks.pop()
             {
                 state.chunk_allowance -= 1.0;
+                state.ordered += 1;
                 waiting.open += 1;
                 orders.push((waiting.id, waiting.job.level.world, x, z));
             }
         }
         let waiting = state.generating.iter().any(|g| !g.chunks.is_empty());
-        let wait = Duration::from_secs_f64((1.0 - state.chunk_allowance).max(0.0) / rate);
+        let wait = if state.ordered >= open {
+            PIPELINE_WAIT
+        } else {
+            Duration::from_secs_f64((1.0 - state.chunk_allowance).max(0.0) / rate)
+        };
         (orders, waiting.then(|| wait.max(Duration::from_millis(1))))
     }
 
@@ -697,6 +825,7 @@ impl Service {
     /// of them, the section is built again, before other work.
     fn generated(&self, id: u64) {
         let mut state = self.state();
+        state.ordered = state.ordered.saturating_sub(1);
         let Some(i) = state.generating.iter().position(|g| g.id == id) else {
             return;
         };
@@ -722,10 +851,11 @@ impl Service {
         job: Job,
         chunks: Vec<(i32, i32)>,
     ) -> std::result::Result<(), Job> {
-        let Some(generation) = self.settings.generation else {
+        if self.settings.generation.is_none() {
             return Err(job);
-        };
+        }
         let mut state = self.state();
+        let generation = self.limits(&state.load);
         let player = job.player;
         let mine = state
             .generating
@@ -1103,6 +1233,7 @@ mod tests {
                 per_player: 1,
                 queue: 2,
             }),
+            adaptive: None,
         });
         for player in 1..=3 {
             service.state().players.insert(player, Peer::new());
@@ -1133,10 +1264,10 @@ mod tests {
         let mut state = service.state();
         state.chunk_allowance = 20.0;
         state.chunk_refilled = now;
-        let (orders, wait) = service.chunk_orders(&mut state, now);
+        let (orders, wait) = service.chunk_orders(&mut state, now, 20);
         assert_eq!(orders.len(), 20, "one second's chunks at most");
         assert!(wait.is_some(), "the rest waits for the rate");
-        let (more, _) = service.chunk_orders(&mut state, now);
+        let (more, _) = service.chunk_orders(&mut state, now, 20);
         assert_eq!(more.len(), 0);
         drop(state);
 
@@ -1144,5 +1275,77 @@ mod tests {
         let state = service.state();
         assert_eq!(state.generating.len(), 1);
         assert!(state.generating.iter().all(|g| g.job.player == 2));
+    }
+
+    #[test]
+    fn room_raises_the_limits_up_to_the_max_ones() {
+        let service = Service::new(Settings {
+            session: SessionConfig::default(),
+            threads: 2,
+            queue: 64,
+            update_interval: Duration::from_secs(10),
+            debug: false,
+            depth: None,
+            generation: Some(Generation {
+                rate: 20,
+                per_player: 2,
+                queue: 4,
+            }),
+            adaptive: Some(Adaptive {
+                threads: 4,
+                rate: 200,
+            }),
+        });
+        assert_eq!(service.threads(), 4);
+        let mut state = service.state();
+        let under_load = service.limits(&state.load);
+        assert_eq!(
+            (
+                under_load.builders,
+                under_load.rate,
+                under_load.per_player,
+                under_load.queue
+            ),
+            (2, 20, 2, 4)
+        );
+        let start = Instant::now();
+        for i in 0..=10 {
+            let sample = Sample {
+                tick: u64::from(i) * 5,
+                mspt: 3.0,
+                tick_rate: 20.0,
+            };
+            state
+                .load
+                .update(start + crate::load::INTERVAL * i, Some(sample), false);
+        }
+        let room = service.limits(&state.load);
+        assert_eq!(
+            (room.builders, room.rate, room.per_player, room.queue),
+            (4, 200, 20, 40)
+        );
+
+        // At most a second's chunks are open in the chunk pipeline.
+        state.players.insert(1, Peer::new());
+        drop(state);
+        let chunks: Vec<(i32, i32)> = (0..16).map(|i| (i, 0)).collect();
+        for request in 0..20 {
+            assert!(
+                service
+                    .wait_for_generation(job(1, request), chunks.clone())
+                    .is_ok()
+            );
+        }
+        let mut state = service.state();
+        let now = Instant::now();
+        state.chunk_allowance = 1000.0;
+        state.chunk_refilled = now;
+        let (orders, wait) = service.chunk_orders(&mut state, now, 200);
+        assert_eq!(orders.len(), 200);
+        assert_eq!(wait, Some(PIPELINE_WAIT));
+        assert_eq!(service.chunk_orders(&mut state, now, 200).0.len(), 0);
+        drop(state);
+        service.generated(orders[0].0);
+        assert_eq!(service.state().ordered, 199);
     }
 }

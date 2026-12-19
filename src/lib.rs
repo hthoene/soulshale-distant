@@ -8,6 +8,7 @@
 //! players without the mod cost nothing.
 
 pub mod chunk;
+mod load;
 pub mod lod;
 mod service;
 pub mod wire;
@@ -19,7 +20,7 @@ use std::time::Duration;
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, ConcurrentPlugin, Config};
 
-use crate::service::{Generation, Service, Settings};
+use crate::service::{Adaptive, Generation, Service, Settings};
 use crate::wire::{CHANNEL, SessionConfig, plan};
 
 /// Blocks below the ground sent without `underground`.
@@ -71,6 +72,10 @@ fn read_settings(config: Config) -> Settings {
             rate: int(config, "generate-chunks-per-second", 1..=1000, 32).unsigned_abs(),
             per_player: count("generate-sections-per-player", 1..=100, 4),
             queue: count("generate-sections", 1..=1024, 16),
+        }),
+        adaptive: config.bool_or("adaptive", true).then(|| Adaptive {
+            threads: count("max-threads", 1..=16, 4),
+            rate: int(config, "max-generate-chunks-per-second", 1..=1000, 320).unsigned_abs(),
         }),
     }
 }

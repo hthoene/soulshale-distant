@@ -54,8 +54,8 @@ pub const SPLIT_SIZE: usize = 1_000_000;
 /// A message from the client.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Incoming {
-    /// The client ended its session.
-    Close,
+    /// The client ended its session, with its reason.
+    Close { reason: String },
     /// The client asks for the level key of the dimension it is in.
     RequestLevelInit { dimension: String },
     /// The client's session settings.
@@ -255,7 +255,7 @@ pub fn decode(data: &[u8]) -> Result<Incoming, Refused> {
         return Err(Refused::Version(version));
     }
     let message = match r.u16().ok_or(Refused::Malformed)? {
-        id::CLOSE => r.string().map(|_| Incoming::Close),
+        id::CLOSE => r.string().map(|reason| Incoming::Close { reason }),
         id::REQUEST_LEVEL_INIT => r
             .string()
             .map(|dimension| Incoming::RequestLevelInit { dimension }),
@@ -337,10 +337,11 @@ pub fn partial_update(level: &str, buffer: i32) -> Vec<u8> {
     w.0
 }
 
-/// [`id::SPLIT`] messages carrying `data` as `buffer`, in order.
-pub fn splits(buffer: i32, data: &[u8]) -> Vec<Vec<u8>> {
+/// [`id::SPLIT`] messages carrying `data` as `buffer`, in order, each with at most `size`
+/// bytes of it (at most [`SPLIT_SIZE`]).
+pub fn splits(buffer: i32, data: &[u8], size: usize) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    let mut chunks = data.chunks(SPLIT_SIZE).peekable();
+    let mut chunks = data.chunks(size.clamp(1, SPLIT_SIZE)).peekable();
     if chunks.peek().is_none() {
         out.push(split(buffer, &[], true));
     }
@@ -521,6 +522,24 @@ mod tests {
         data.push(0);
         assert_eq!(decode(&data), Err(Refused::Malformed));
         assert_eq!(decode(&[0, 16, 0, 4]), Err(Refused::Version(16)));
+    }
+
+    #[test]
+    fn splits_carry_the_data_in_order() {
+        let data: Vec<u8> = (0..=255).collect();
+        let parts = splits(7, &data, 100);
+        assert_eq!(parts.len(), 3);
+        let mut joined = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            // Version, id, buffer, length, bytes, first.
+            let len = usize::try_from(i32::from_be_bytes([part[8], part[9], part[10], part[11]]))
+                .unwrap_or(0);
+            assert_eq!(part.len(), 4 + 4 + 4 + len + 1);
+            assert_eq!(part[part.len() - 1], u8::from(i == 0));
+            joined.extend_from_slice(&part[12..12 + len]);
+        }
+        assert_eq!(joined, data);
+        assert_eq!(splits(7, &[], 100).len(), 1);
     }
 
     #[test]

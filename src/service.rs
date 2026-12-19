@@ -36,8 +36,15 @@ const MAX_HELD: usize = 1 << 16;
 /// the ticks between them (the client takes its own key after one second).
 const LEVEL_INIT_TRIES: u32 = 8;
 const LEVEL_INIT_DELAY: u64 = 2;
-/// How long a worker waits for a player's bandwidth before it looks again.
+/// Rounds per second in which players get their share of bandwidth; a player's terrain goes
+/// out in slices of one round's share, so its game packets never wait behind a whole section.
+const PACES_PER_SECOND: u32 = 20;
+/// How long a worker waits for a player's bandwidth before it looks again (one round).
 const BANDWIDTH_WAIT: Duration = Duration::from_millis(50);
+/// The smallest slice of terrain per message (at very low bandwidth limits).
+const MIN_SPLIT: usize = 1024;
+/// The bytes a player may get at once after a pause, in seconds of its bandwidth.
+const BURST_SECONDS: f64 = 0.25;
 
 /// The plugin's limits, from `config.toml`.
 #[derive(Clone, Debug)]
@@ -97,6 +104,13 @@ struct Peer {
     /// Bytes it may still get now (bandwidth limit); refilled over time.
     allowance: f64,
     refilled: Instant,
+    /// Messages waiting for its bandwidth, in order: the slices of each section's terrain,
+    /// then the message that uses them.
+    outbox: VecDeque<Vec<u8>>,
+    /// Bytes in `outbox`.
+    queued: usize,
+    /// A worker sends some of its messages now: no other one may, so they stay in order.
+    sending: bool,
 }
 
 impl Peer {
@@ -110,26 +124,71 @@ impl Peer {
             sync_in_flight: 0,
             allowance: 0.0,
             refilled: Instant::now(),
+            outbox: VecDeque::new(),
+            queued: 0,
+            sending: false,
         }
     }
 
     /// Bytes per second it may get; `None` without a limit.
-    fn rate(&self) -> Option<f64> {
+    fn rate(&self) -> Option<u32> {
         match self.config.map_or(0, |c| c.bandwidth) {
-            0 => None,
-            kb => Some(f64::from(kb) * 1000.0),
+            kb if kb <= 0 => None,
+            kb => Some(kb.unsigned_abs().saturating_mul(1000)),
         }
     }
 
     /// Whether it may get more now (refilling its allowance first).
     fn may_send(&mut self, now: Instant) -> bool {
-        let Some(rate) = self.rate() else {
+        let Some(rate) = self.rate().map(f64::from) else {
             return true;
         };
         let elapsed = now.saturating_duration_since(self.refilled).as_secs_f64();
-        self.allowance = (self.allowance + elapsed * rate).min(rate);
+        self.allowance = (self.allowance + elapsed * rate).min(rate * BURST_SECONDS);
         self.refilled = now;
         self.allowance > 0.0
+    }
+
+    /// Whether a section may be built for it: less than half a second of its bandwidth waits
+    /// to be sent.
+    fn wants_more(&self) -> bool {
+        self.rate()
+            .is_none_or(|rate| self.queued < usize::try_from(rate / 2).unwrap_or(usize::MAX))
+    }
+
+    /// Queues terrain streamed as `buffer`, in slices of one round's bandwidth, then the
+    /// message that uses it.
+    fn stream(&mut self, buffer: i32, data: &[u8], then: Vec<u8>) {
+        let size = self.rate().map_or(wire::SPLIT_SIZE, |rate| {
+            usize::try_from(rate / PACES_PER_SECOND)
+                .unwrap_or(wire::SPLIT_SIZE)
+                .max(MIN_SPLIT)
+        });
+        for message in wire::splits(buffer, data, size).into_iter().chain([then]) {
+            self.queued += message.len();
+            self.outbox.push_back(message);
+        }
+    }
+
+    /// The waiting messages it may get now, in order; the caller sends them and then clears
+    /// `sending`.
+    fn due(&mut self, now: Instant) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        if self.sending {
+            return out;
+        }
+        while !self.outbox.is_empty() && self.may_send(now) {
+            let Some(message) = self.outbox.pop_front() else {
+                break;
+            };
+            self.queued = self.queued.saturating_sub(message.len());
+            if self.rate().is_some() {
+                self.allowance -= f64::from(u32::try_from(message.len()).unwrap_or(u32::MAX));
+            }
+            out.push(message);
+        }
+        self.sending = !out.is_empty();
+        out
     }
 
     /// Notes that its client has a section.
@@ -138,12 +197,6 @@ impl Peer {
             self.held.clear();
         }
         self.held.insert(place);
-    }
-
-    fn sent(&mut self, bytes: usize) {
-        if self.rate().is_some() {
-            self.allowance -= f64::from(u32::try_from(bytes).unwrap_or(u32::MAX));
-        }
     }
 }
 
@@ -200,6 +253,8 @@ struct State {
 
 /// What a worker does next.
 enum Work {
+    /// Messages to a player, in order.
+    Send(u128, Vec<Vec<u8>>),
     Job(Job),
     Update(Vec<(Place, u16)>),
     Generate(Vec<ChunkOrder>),
@@ -288,10 +343,7 @@ impl Service {
     /// With `debug` on: what happened with a player's mod.
     fn log(&self, player: u128, what: impl FnOnce() -> String) {
         if self.settings.debug {
-            let name = Player::new(Uuid::from_u128(player))
-                .name()
-                .unwrap_or_else(|_| format!("{player:032x}"));
-            soulshale_plugin::info!("distant terrain, {name}: {}", what());
+            soulshale_plugin::info!("distant terrain, {}: {}", name(player), what());
         }
     }
 
@@ -322,8 +374,15 @@ impl Service {
                 send(player, &wire::close(&reason));
             }
             Err(Refused::Malformed) => {}
-            Ok(Incoming::Close) => {
+            Ok(Incoming::Close { reason }) => {
+                // The mod closes only when something went wrong (it could not read a message).
+                soulshale_plugin::info!(
+                    "distant terrain: the mod of {} ended its session: {reason}",
+                    name(player)
+                );
                 peer.closed = true;
+                peer.outbox.clear();
+                peer.queued = 0;
                 state.jobs.retain(|j| j.player != player);
                 state.generating.retain(|g| g.job.player != player);
             }
@@ -364,9 +423,11 @@ impl Service {
     }
 
     /// Tells a client the level key of the world it is in. Right after a join or a change of
-    /// worlds the player's position is not published yet: it tries again a few ticks later.
+    /// worlds the player's position is not published yet, or still names the world it left:
+    /// it tries again a few ticks later (the last try takes the world it is in).
     fn init_level(self: &Arc<Self>, player: u128, dimension: String, tries: u32) {
-        if let Some(level) = level_of(player, &dimension) {
+        let found = level_of(player, &dimension).filter(|&(_, same)| same || tries == 0);
+        if let Some((level, _)) = found {
             let mut state = self.state();
             if let Some(peer) = state.players.get_mut(&player).filter(|p| !p.closed) {
                 self.log(player, || {
@@ -502,6 +563,16 @@ impl Service {
     pub fn work(self: &Arc<Self>) {
         while let Some(work) = self.next() {
             match work {
+                Work::Send(player, messages) => {
+                    for message in &messages {
+                        send(player, message);
+                    }
+                    if let Some(peer) = self.state().players.get_mut(&player) {
+                        peer.sending = false;
+                    }
+                    // Another worker may send its next messages.
+                    self.wake.notify_one();
+                }
                 Work::Job(job) => self.answer(job),
                 Work::Update(places) => {
                     for (place, chunks) in places {
@@ -521,12 +592,18 @@ impl Service {
                 return None;
             }
             let now = Instant::now();
-            let State { jobs, players, .. } = &mut *state;
-            let ready = jobs.iter().position(|j| {
-                players
-                    .get_mut(&j.player)
-                    .is_none_or(|peer| peer.may_send(now))
+            // Waiting terrain first: players wait for it.
+            let due = state.players.iter_mut().find_map(|(&player, peer)| {
+                let messages = peer.due(now);
+                (!messages.is_empty()).then_some((player, messages))
             });
+            if let Some((player, messages)) = due {
+                return Some(Work::Send(player, messages));
+            }
+            let State { jobs, players, .. } = &mut *state;
+            let ready = jobs
+                .iter()
+                .position(|j| players.get(&j.player).is_none_or(Peer::wants_more));
             if let Some(job) = ready.and_then(|i| state.jobs.remove(i)) {
                 return Some(Work::Job(job));
             }
@@ -547,7 +624,8 @@ impl Service {
                 }
                 return Some(Work::Update(places));
             }
-            let wait = if !state.jobs.is_empty() {
+            let waiting = state.players.values().any(|p| !p.outbox.is_empty());
+            let wait = if !state.jobs.is_empty() || waiting {
                 Some(BANDWIDTH_WAIT)
             } else if state.touched.is_empty() {
                 generation_wait
@@ -738,16 +816,9 @@ impl Service {
             Ok(Some(data)) => {
                 let buffer = next_buffer(&mut state);
                 if let Some(peer) = state.players.get_mut(&job.player) {
-                    peer.sent(data.len());
                     peer.holds(place);
+                    peer.stream(buffer, &data, wire::response(job.request, Some(buffer)));
                 }
-                drop(state);
-                stream(
-                    job.player,
-                    buffer,
-                    &data,
-                    &wire::response(job.request, Some(buffer)),
-                );
             }
             Ok(None) if job.sync => send(job.player, &wire::response(job.request, None)),
             Ok(None) => send(
@@ -803,21 +874,13 @@ impl Service {
                 return;
             }
         };
+        let mut state = self.state();
         for (player, level) in &targets {
             self.log(*player, || format!("pushed the changed {section:?}"));
-            let buffer = {
-                let mut state = self.state();
-                if let Some(peer) = state.players.get_mut(player) {
-                    peer.sent(data.len());
-                }
-                next_buffer(&mut state)
-            };
-            stream(
-                *player,
-                buffer,
-                &data,
-                &wire::partial_update(&level.key, buffer),
-            );
+            let buffer = next_buffer(&mut state);
+            if let Some(peer) = state.players.get_mut(player) {
+                peer.stream(buffer, &data, wire::partial_update(&level.key, buffer));
+            }
         }
     }
 }
@@ -839,30 +902,35 @@ fn next_buffer(state: &mut State) -> i32 {
     state.next_buffer
 }
 
-/// Sends encoded terrain in slices, then the message that uses it.
-fn stream(player: u128, buffer: i32, data: &[u8], then: &[u8]) {
-    for split in wire::splits(buffer, data) {
-        send(player, &split);
-    }
-    send(player, then);
+/// A player's name for the log.
+fn name(player: u128) -> String {
+    Player::new(Uuid::from_u128(player))
+        .name()
+        .unwrap_or_else(|_| format!("{player:032x}"))
 }
 
-/// The level of the world a player is in, for the dimension its client named.
-fn level_of(player: u128, dimension: &str) -> Option<Level> {
+/// The level of the world a player is in, for the dimension its client named, and whether
+/// that world is the dimension.
+fn level_of(player: u128, dimension: &str) -> Option<(Level, bool)> {
     let world = World(Player::new(Uuid::from_u128(player)).position().ok()?.world);
     let mut level = None;
     world
         .info(|info| {
+            // SAFETY: the host's strings are valid during the call.
+            let same = unsafe { info.dimension.to_str() } == Some(dimension);
             let max_y =
                 i32::try_from(info.height).map_or(info.min_y, |h| info.min_y.saturating_add(h));
-            level = Some(Level {
-                world,
-                key: level_key(info.seed, dimension),
-                height: Height {
-                    min_y: info.min_y,
-                    max_y,
+            level = Some((
+                Level {
+                    world,
+                    key: level_key(info.seed, dimension),
+                    height: Height {
+                        min_y: info.min_y,
+                        max_y,
+                    },
                 },
-            });
+                same,
+            ));
         })
         .ok()?;
     level
@@ -988,6 +1056,37 @@ mod tests {
             },
             generated: false,
         }
+    }
+
+    #[test]
+    fn terrain_goes_out_in_slices_of_the_bandwidth() {
+        let mut peer = Peer::new();
+        peer.config = Some(SessionConfig {
+            bandwidth: 500,
+            ..SessionConfig::default()
+        });
+        let data = vec![7u8; 100_000];
+        peer.stream(3, &data, wire::response(1, Some(3)));
+        // 25 kB a round: four slices, then the response.
+        assert_eq!(peer.outbox.len(), 5);
+        assert!(peer.outbox.iter().all(|m| m.len() <= 25_000 + 13));
+        assert!(peer.wants_more(), "less than half a second waits");
+
+        let start = peer.refilled;
+        let first = peer.due(start + Duration::from_millis(50));
+        assert_eq!(first.len(), 1, "one round's share");
+        assert!(
+            peer.due(start + Duration::from_secs(1)).is_empty(),
+            "one sender at a time"
+        );
+        peer.sending = false;
+        let rest = peer.due(start + Duration::from_secs(1));
+        // At most a quarter second's share after a pause, the response last.
+        assert_eq!(rest.len(), 4);
+        assert_eq!(rest.last(), Some(&wire::response(1, Some(3))));
+        assert_eq!(peer.queued, 0);
+        peer.stream(4, &vec![0; 300_000], wire::response(2, Some(4)));
+        assert!(!peer.wants_more(), "more than half a second waits");
     }
 
     #[test]

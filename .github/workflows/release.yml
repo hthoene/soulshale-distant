@@ -90,5 +90,12 @@ jobs:
             flags+=(--target "$COMMIT")
           gh release create "$TAG" "${flags[@]}" \
             --title "${GH_REPO##*/} for Soulshale $TAG" \
-            --notes "Place \`$PACKAGE\` in \`plugins/\`. [Server sources](https://github.com/hthoene/soulshale/commit/$SERVER)." \
+            --notes "**For Soulshale \`$TAG\`.** Players need: the Distant Horizons mod 3.4.
+
+          1. Put \`$PACKAGE\` into the \`plugins/\` folder of your server.
+          2. Restart the server.
+
+          It works when the debug screen of the mod says \"Server has full DH support\". [Guide](https://docs.soulshale.org/guides/distant-terrain)
+
+          Built from this [server source](https://github.com/hthoene/soulshale/commit/$SERVER). Checksums: \`SHA256SUMS\`." \
             "dist/$PACKAGE" dist/SHA256SUMS dist/SHA256SUMS.sigstore.json

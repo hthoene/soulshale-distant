@@ -4,6 +4,7 @@ format = 1
 name = "Soulshale Distant"
 description = "Shows the land far beyond the view distance to players with the Distant Horizons mod."
 authors = ["Soulshale"]
+image = "assets/icon.png"
 category = "worlds"
 website = "https://docs.soulshale.org/guides/distant-terrain"
 support = "https://discord.soulshale.org"

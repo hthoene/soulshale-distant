@@ -33,7 +33,7 @@ fn int(config: Config, key: &str, range: std::ops::RangeInclusive<i32>, default:
             Ok(v) if range.contains(&v) => v,
             _ => {
                 soulshale_plugin::warn!(
-                    "{key} = {v} is not within {} to {}, using {default}",
+                    "{key} is not within {} to {}, using {default}",
                     range.start(),
                     range.end()
                 );

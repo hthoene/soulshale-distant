@@ -13,8 +13,8 @@ pub mod lod;
 mod service;
 pub mod wire;
 
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use soulshale_plugin::prelude::*;
@@ -25,6 +25,10 @@ use crate::wire::{CHANNEL, SessionConfig, plan};
 
 /// Blocks below the ground sent without `underground`.
 const GROUND_DEPTH: u16 = 16;
+
+/// How long `disable` waits for the workers. One that waits for a world's owner on a server that
+/// answers it only after `disable` ends by itself then: libraries are never unloaded.
+const STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// An integer setting within its bounds; the default (with a warning) otherwise.
 fn int(config: Config, key: &str, range: std::ops::RangeInclusive<i32>, default: i32) -> i32 {
@@ -82,7 +86,8 @@ fn read_settings(config: Config) -> Settings {
 
 struct DistantPlugin {
     service: Arc<Service>,
-    workers: Mutex<Vec<JoinHandle<()>>>,
+    /// Disconnected once every worker ended: each has a sender.
+    workers: Mutex<Option<Receiver<()>>>,
 }
 
 impl ConcurrentPlugin for DistantPlugin {
@@ -127,37 +132,57 @@ impl ConcurrentPlugin for DistantPlugin {
         })?;
         Ok(DistantPlugin {
             service,
-            workers: Mutex::new(Vec::new()),
+            workers: Mutex::new(None),
         })
     }
 
     fn enable(&self, _ctx: &Ctx<'_>) -> Result<()> {
-        let mut workers = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        let (running, workers) = channel();
+        *self.workers.lock().unwrap_or_else(PoisonError::into_inner) = Some(workers);
         for i in 0..self.service.threads() {
-            let service = Arc::clone(&self.service);
+            let (service, running) = (Arc::clone(&self.service), running.clone());
             #[allow(
                 clippy::disallowed_methods,
                 reason = "the plugin's own thread: it runs no plugin code of others, and its \
                           frames are small (the chunk reader's depth is bounded)"
             )]
-            let worker = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name(format!("distant-terrain-{i}"))
-                .spawn(move || service.work())
+                .spawn(move || {
+                    let _running = running;
+                    service.work();
+                })
                 .map_err(|e| Error::new(soulshale_plugin::ErrorCode::Other, e.to_string()))?;
-            workers.push(worker);
         }
         Ok(())
     }
 
     fn disable(&self, _ctx: &Ctx<'_>) -> Result<()> {
         self.service.stop();
-        let workers =
-            std::mem::take(&mut *self.workers.lock().unwrap_or_else(PoisonError::into_inner));
-        for worker in workers {
-            let _ = worker.join();
+        let workers = (self.workers.lock().unwrap_or_else(PoisonError::into_inner)).take();
+        if workers.is_some_and(|workers| !ended_within(&workers, STOP_WAIT)) {
+            soulshale_plugin::debug!("distant terrain: a worker still waits for a world");
         }
         Ok(())
     }
 }
 
+/// Whether every worker with a sender of `workers` ended within `limit`.
+fn ended_within(workers: &Receiver<()>, limit: Duration) -> bool {
+    workers.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected)
+}
+
 soulshale_plugin::export_plugin!(concurrent DistantPlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_does_not_end_is_not_waited_for_without_limit() {
+        let (running, workers) = channel();
+        assert!(!ended_within(&workers, Duration::from_millis(20)));
+        drop(running);
+        assert!(ended_within(&workers, Duration::from_secs(10)));
+    }
+}

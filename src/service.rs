@@ -644,10 +644,14 @@ impl Service {
         *state.touched.entry(place).or_default() |= chunk_bit(section, cx, cz);
     }
 
-    /// Stops the workers (they finish the section they build).
+    /// Stops the workers (they finish the section they build, but send nothing more).
     pub fn stop(&self) {
         self.state().stop = true;
         self.wake.notify_all();
+    }
+
+    fn stopped(&self) -> bool {
+        self.state().stop
     }
 
     /// A worker: builds sections until [`Service::stop`].
@@ -670,6 +674,9 @@ impl Service {
                 }
                 Work::Update(places) => {
                     for (place, chunks) in places {
+                        if self.stopped() {
+                            break;
+                        }
                         self.update(place, chunks);
                     }
                     self.built();
@@ -931,6 +938,9 @@ impl Service {
         let built = built.map(|(data, _)| data);
         let mut state = self.state();
         finished(&mut state, job);
+        if state.stop {
+            return;
+        }
         let open = state.players.get(&job.player).is_some_and(|p| !p.closed);
         if !open {
             return;
@@ -999,6 +1009,7 @@ impl Service {
         let data = match build(level, section, chunks, self.settings.depth).map(|(data, _)| data) {
             Ok(Some(data)) => data,
             Ok(None) => return,
+            Err(_) if self.stopped() => return,
             Err(e) => {
                 soulshale_plugin::warn!("distant terrain of a changed section failed: {e}");
                 return;

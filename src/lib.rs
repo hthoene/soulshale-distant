@@ -10,7 +10,9 @@
 pub mod chunk;
 mod load;
 pub mod lod;
+mod options;
 mod service;
+mod tools;
 pub mod wire;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -18,8 +20,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use soulshale_plugin::prelude::*;
-use soulshale_plugin::{Concurrent, ConcurrentPlugin, Config};
+use soulshale_plugin::{Concurrent, ConcurrentPlugin};
 
+use crate::options::Options;
 use crate::service::{Adaptive, Generation, Service, Settings};
 use crate::wire::{CHANNEL, SessionConfig, plan};
 
@@ -30,57 +33,44 @@ const GROUND_DEPTH: u16 = 16;
 /// answers it only after `disable` ends by itself then: libraries are never unloaded.
 const STOP_WAIT: Duration = Duration::from_secs(2);
 
-/// An integer setting within its bounds; the default (with a warning) otherwise.
-fn int(config: Config, key: &str, range: std::ops::RangeInclusive<i32>, default: i32) -> i32 {
-    match config.int(key) {
-        Ok(v) => match i32::try_from(v) {
-            Ok(v) if range.contains(&v) => v,
-            _ => {
-                soulshale_plugin::warn!(
-                    "{key} is not within {} to {}, using {default}",
-                    range.start(),
-                    range.end()
-                );
-                default
-            }
-        },
-        Err(_) => default,
-    }
-}
-
-fn read_settings(config: Config) -> Settings {
-    let count =
-        |key: &str, range, default| usize::try_from(int(config, key, range, default)).unwrap_or(1);
-    let seconds = int(config, "update-interval", 1..=600, 10);
+fn read_settings(o: &mut Options) -> Settings {
+    // Within the limits of an `i32` and a `usize`.
+    let int = |v: i64| i32::try_from(v).unwrap_or(1);
+    let count = |v: i64| usize::try_from(v).unwrap_or(1);
+    let radius = int(o.whole("radius", (16, 4096), 256));
+    let session = SessionConfig {
+        plan: plan::CHUNKS_ONLY,
+        max_request_distance: radius,
+        bounds_x: 0,
+        bounds_z: 0,
+        bounds_radius: 0,
+        request_rate: int(o.whole("requests-per-player", (1, 100), 20)),
+        updates: o.switch("updates", true),
+        update_distance: int(o.whole("update-radius", (16, 4096), 128)),
+        sync: o.switch("sync", true),
+        sync_distance: radius,
+        sync_rate: int(o.whole("sync-requests-per-player", (1, 100), 4)),
+        bandwidth: int(o.whole("bandwidth", (0, 1_000_000), 500)),
+    };
+    let generation = Generation {
+        rate: int(o.whole("generate-chunks-per-second", (1, 1000), 32)).unsigned_abs(),
+        per_player: count(o.whole("generate-sections-per-player", (1, 100), 4)),
+        queue: count(o.whole("generate-sections", (1, 1024), 16)),
+    };
+    let adaptive = Adaptive {
+        threads: count(o.whole("max-threads", (1, 16), 4)),
+        rate: int(o.whole("max-generate-chunks-per-second", (1, 1000), 320)).unsigned_abs(),
+    };
+    let seconds = o.whole("update-interval", (1, 600), 10).unsigned_abs();
     Settings {
-        session: SessionConfig {
-            plan: plan::CHUNKS_ONLY,
-            max_request_distance: int(config, "radius", 16..=4096, 256),
-            bounds_x: 0,
-            bounds_z: 0,
-            bounds_radius: 0,
-            request_rate: int(config, "requests-per-player", 1..=100, 20),
-            updates: config.bool_or("updates", true),
-            update_distance: int(config, "update-radius", 16..=4096, 128),
-            sync: config.bool_or("sync", true),
-            sync_distance: int(config, "radius", 16..=4096, 256),
-            sync_rate: int(config, "sync-requests-per-player", 1..=100, 4),
-            bandwidth: int(config, "bandwidth", 0..=1_000_000, 500),
-        },
-        threads: count("threads", 1..=16, 2),
-        queue: count("queue", 16..=4096, 256),
-        update_interval: Duration::from_secs(u64::from(seconds.unsigned_abs())),
-        debug: config.bool_or("debug", false),
-        depth: (!config.bool_or("underground", false)).then_some(GROUND_DEPTH),
-        generation: config.bool_or("generate", true).then(|| Generation {
-            rate: int(config, "generate-chunks-per-second", 1..=1000, 32).unsigned_abs(),
-            per_player: count("generate-sections-per-player", 1..=100, 4),
-            queue: count("generate-sections", 1..=1024, 16),
-        }),
-        adaptive: config.bool_or("adaptive", true).then(|| Adaptive {
-            threads: count("max-threads", 1..=16, 4),
-            rate: int(config, "max-generate-chunks-per-second", 1..=1000, 320).unsigned_abs(),
-        }),
+        session,
+        threads: count(o.whole("threads", (1, 16), 2)),
+        queue: count(o.whole("queue", (16, 4096), 256)),
+        update_interval: Duration::from_secs(seconds),
+        debug: o.switch("debug", false),
+        depth: (!o.switch("underground", false)).then_some(GROUND_DEPTH),
+        generation: o.switch("generate", true).then_some(generation),
+        adaptive: o.switch("adaptive", true).then_some(adaptive),
     }
 }
 
@@ -93,7 +83,8 @@ struct DistantPlugin {
 impl ConcurrentPlugin for DistantPlugin {
     fn load(load: &mut Load<Self, Concurrent>) -> Result<Self> {
         let config = load.config(include_str!("../config.toml"))?;
-        let service = Arc::new(Service::new(read_settings(config)));
+        let mut options = Options::new(config);
+        let service = Arc::new(Service::new(read_settings(&mut options)));
         load.channel(CHANNEL)?;
         load.on::<event::PlayerJoin>().handle(|_this, _ctx, e| {
             // Mod clients send on a channel only once the server announced it.
@@ -130,6 +121,10 @@ impl ConcurrentPlugin for DistantPlugin {
             }
             Ok(())
         })?;
+        // An older server cannot offer them; the plugin works without.
+        if let Err(e) = tools::offer(load, options) {
+            soulshale_plugin::warn!("No functions for AI agents: {e}");
+        }
         Ok(DistantPlugin {
             service,
             workers: Mutex::new(None),
@@ -173,6 +168,9 @@ fn ended_within(workers: &Receiver<()>, limit: Duration) -> bool {
 }
 
 soulshale_plugin::export_plugin!(concurrent DistantPlugin);
+
+#[cfg(test)]
+mod agent;
 
 #[cfg(test)]
 mod tests {

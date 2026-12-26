@@ -83,6 +83,23 @@ need and restart the server. The settings of the mod can ask for less, never for
 
 The plugin has no commands.
 
+## AI agents
+
+An AI agent can read and change the settings for you. You need a plugin that connects AI agents to your
+server; it finds these functions by itself:
+
+| Function | What | Kind |
+|---|---|---|
+| `get_status` | How many players get distant terrain, and how much waits | reads |
+| `get_settings` | The settings | reads |
+| `change_settings` | Changes settings | changes |
+
+Changed settings are written to `config.toml` with the limits of the table above and count after a
+restart.
+
+`change_settings` is locked for WebAssembly plugins until you allow it:
+`/wasm grant <plugin> plugins.call.soulshale-distant:tools`. Native and Paper plugins can always call it.
+
 ## More
 
 - [Guide: distant terrain](https://docs.soulshale.org/guides/distant-terrain)

@@ -14,14 +14,15 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-soulshale-plugin = { git = "https://github.com/hthoene/soulshale", rev = "34b30a57968fc94ee92f4699dd6a2d97a43273d7" }
-soulshale-nbt = { git = "https://github.com/hthoene/soulshale", rev = "34b30a57968fc94ee92f4699dd6a2d97a43273d7" }
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", rev = "9bd783d6c7a0567350dedf089e6f0024bf26ae08" }
+soulshale-nbt = { git = "https://github.com/hthoene/soulshale", rev = "9bd783d6c7a0567350dedf089e6f0024bf26ae08" }
 sha2 = { version = "0.11", features = ["oid"] }
 zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
-microbench = { git = "https://github.com/hthoene/soulshale", rev = "34b30a57968fc94ee92f4699dd6a2d97a43273d7" }
-soulshale-protocol = { git = "https://github.com/hthoene/soulshale", rev = "34b30a57968fc94ee92f4699dd6a2d97a43273d7" }
+soulshale-plugin-host = { git = "https://github.com/hthoene/soulshale", rev = "9bd783d6c7a0567350dedf089e6f0024bf26ae08" }
+microbench = { git = "https://github.com/hthoene/soulshale", rev = "9bd783d6c7a0567350dedf089e6f0024bf26ae08" }
+soulshale-protocol = { git = "https://github.com/hthoene/soulshale", rev = "9bd783d6c7a0567350dedf089e6f0024bf26ae08" }
 
 [[bench]]
 name = "lod"

@@ -308,6 +308,19 @@ pub struct Service {
     wake: Condvar,
 }
 
+/// How busy the distant terrain is ([`Service::status`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    /// Players whose client gets distant terrain.
+    pub players: usize,
+    /// Sections waiting to be built.
+    pub sections_waiting: usize,
+    /// Sections waiting for chunks that are generated.
+    pub sections_generating: usize,
+    /// Chunks being generated.
+    pub chunks_generating: usize,
+}
+
 /// Milliseconds since the Unix epoch.
 fn now_millis() -> i64 {
     SystemTime::now()
@@ -374,6 +387,18 @@ impl Service {
                 load: Load::new(Instant::now()),
             }),
             wake: Condvar::new(),
+        }
+    }
+
+    /// How busy it is now.
+    pub fn status(&self) -> Status {
+        let state = self.state();
+        let players = state.players.values();
+        Status {
+            players: players.filter(|p| !p.closed && p.config.is_some()).count(),
+            sections_waiting: state.jobs.len(),
+            sections_generating: state.generating.len(),
+            chunks_generating: state.ordered,
         }
     }
 

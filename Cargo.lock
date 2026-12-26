@@ -454,8 +454,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "microbench"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 
 [[package]]
 name = "mio"
@@ -762,13 +762,13 @@ dependencies = [
 
 [[package]]
 name = "soulshale-abi"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 
 [[package]]
 name = "soulshale-base"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "bumpalo",
  "libm",
@@ -781,8 +781,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-data"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "soulshale-base",
  "soulshale-datagen",
@@ -790,8 +790,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-datagen"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "flate2",
  "serde_json",
@@ -816,8 +816,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-handover"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "log",
  "loom",
@@ -827,12 +827,12 @@ dependencies = [
 [[package]]
 name = "soulshale-keys"
 version = "1.0.0"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 
 [[package]]
 name = "soulshale-macros"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -841,16 +841,16 @@ dependencies = [
 
 [[package]]
 name = "soulshale-nbt"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "soulshale-platform"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
@@ -868,7 +868,7 @@ dependencies = [
 [[package]]
 name = "soulshale-plugin"
 version = "2.2.0"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "soulshale-abi",
  "soulshale-keys",
@@ -876,8 +876,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-plugin-host"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "arc-swap",
  "log",
@@ -896,8 +896,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-protocol"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "aes",
  "libdeflater",
@@ -912,8 +912,8 @@ dependencies = [
 
 [[package]]
 name = "soulshale-toml"
-version = "0.1.0-beta.39"
-source = "git+https://github.com/hthoene/soulshale?rev=9bd783d6c7a0567350dedf089e6f0024bf26ae08#9bd783d6c7a0567350dedf089e6f0024bf26ae08"
+version = "0.1.0-beta.40"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 dependencies = [
  "toml",
  "toml_edit",

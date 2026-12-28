@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "soulshale-distant"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "microbench",
  "sha2",

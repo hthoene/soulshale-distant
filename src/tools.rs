@@ -10,10 +10,12 @@ use crate::DistantPlugin;
 use crate::options::Options;
 
 /// Offers them.
-pub(crate) fn offer(load: &mut Load<DistantPlugin, Concurrent>, options: Options) -> Result<()> {
-    let options = Arc::new(options);
+pub(crate) fn offer(
+    load: &mut Load<DistantPlugin, Concurrent>,
+    options: Arc<Options>,
+) -> Result<()> {
     let read = Arc::clone(&options);
-    let schema = options.schema(include_str!("../config.toml"));
+    let schema = options.schema();
     load.offer_tools()
         .guide(
             "The plugin sends players with the Distant Horizons mod terrain far beyond the view \
@@ -55,7 +57,7 @@ pub(crate) fn offer(load: &mut Load<DistantPlugin, Concurrent>, options: Options
             )
             .undo()
             .input(schema),
-            move |_this, _ctx, call| options.change(call.caller(), call.data()),
+            move |_this, ctx, call| options.change(ctx, call.caller(), call.data()),
         )
         .later_on(Owner::Background)
         .register()?;

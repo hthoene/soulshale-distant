@@ -83,6 +83,10 @@ need and restart the server. The settings of the mod can ask for less, never for
 
 The plugin has no commands.
 
+**In the browser:** with a panel such as [SoulPanel](https://github.com/hthoene/SoulPanel) you change the
+settings on a page, with the explanation of each one beside it. They are written to `config.toml` and count
+after a restart. Without a panel nothing changes.
+
 ## AI agents
 
 An AI agent can read and change the settings for you. You need a plugin that connects AI agents to your

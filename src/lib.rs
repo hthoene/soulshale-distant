@@ -11,6 +11,8 @@ pub mod chunk;
 mod load;
 pub mod lod;
 mod options;
+mod pages;
+mod panel;
 mod service;
 mod tools;
 pub mod wire;
@@ -32,6 +34,9 @@ const GROUND_DEPTH: u16 = 16;
 /// How long `disable` waits for the workers. One that waits for a world's owner on a server that
 /// answers it only after `disable` ends by itself then: libraries are never unloaded.
 const STOP_WAIT: Duration = Duration::from_secs(2);
+
+/// The `config.toml` of the first start.
+const DEFAULTS: &str = include_str!("../config.toml");
 
 fn read_settings(o: &mut Options) -> Settings {
     // Within the limits of an `i32` and a `usize`.
@@ -82,8 +87,8 @@ struct DistantPlugin {
 
 impl ConcurrentPlugin for DistantPlugin {
     fn load(load: &mut Load<Self, Concurrent>) -> Result<Self> {
-        let config = load.config(include_str!("../config.toml"))?;
-        let mut options = Options::new(config);
+        let config = load.config(DEFAULTS)?;
+        let mut options = Options::new(config, DEFAULTS);
         let service = Arc::new(Service::new(read_settings(&mut options)));
         load.channel(CHANNEL)?;
         load.on::<event::PlayerJoin>().handle(|_this, _ctx, e| {
@@ -121,7 +126,11 @@ impl ConcurrentPlugin for DistantPlugin {
             }
             Ok(())
         })?;
+        let options = Arc::new(options);
         // An older server cannot offer them; the plugin works without.
+        if let Err(e) = panel::offer(load, &options, &pages::PAGE) {
+            soulshale_plugin::warn!("No page for panels: {e}");
+        }
         if let Err(e) = tools::offer(load, options) {
             soulshale_plugin::warn!("No functions for AI agents: {e}");
         }
